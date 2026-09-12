@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Iterable, Literal
 
+from .extraction import ExtractedFact
 from .models import FinancialEvent, FinancialProfile
 
 
@@ -31,8 +32,25 @@ class ChainAudit:
     reason: str
 
 
+@dataclass(frozen=True)
+class FactMergeAudit:
+    """Applied and retained extracted-message evidence for a ledger target."""
+
+    target_type: str
+    target_id: str
+    applied_fact_ids: tuple[str, ...]
+    low_confidence_fact_ids: tuple[str, ...]
+    ignored_fact_ids: tuple[str, ...]
+    reason: str
+
+
 _profiles: dict[str, FinancialProfile] = {}
 _last_chain_audit: dict[str, ChainAudit] = {}
+_last_fact_merge_audit: dict[tuple[str, str], FactMergeAudit] = {}
+
+# A 0.60 cutoff accepts moderately supported factual notices but protects an
+# already-confirmed record from a weak extraction guess.
+FACT_OVERRIDE_CONFIDENCE_THRESHOLD = 0.60
 
 
 def configure_profiles(profiles: Iterable[FinancialProfile]) -> None:
@@ -204,3 +222,98 @@ def resolve_chains(events: list[FinancialEvent]) -> list[FinancialEvent]:
         if audit.effective_event is not None:
             effective.append(audit.effective_event)
     return effective
+
+
+def last_fact_merge_audit() -> dict[tuple[str, str], FactMergeAudit]:
+    """Return evidence retained by the most recent ``merge_extracted_facts`` call."""
+    return dict(_last_fact_merge_audit)
+
+
+def merge_extracted_facts(
+    effective_events: list[FinancialEvent], extracted_facts: list[ExtractedFact]
+) -> list[FinancialEvent]:
+    """Apply high-confidence explicit event updates and retain all other signals.
+
+    The same conflict ordering used for chain resolution is preserved: explicit
+    cancellation/settlement/amendment updates are considered first; unsupported
+    newer-same-source ordering is not invented because ExtractedFact has no source
+    timestamp or source type; then the pre-resolved settled/estimate state remains;
+    finally unchanged records retain the conservative state selected by
+    ``resolve_chains``. Request facts are audited but not applied because this
+    function's final ledger contains financial events only.
+    """
+    events_by_id = {event.event_id: event for event in effective_events}
+    grouped: dict[tuple[str, str], list[ExtractedFact]] = {}
+    for fact in extracted_facts:
+        grouped.setdefault((fact.target_type, fact.target_id), []).append(fact)
+
+    _last_fact_merge_audit.clear()
+    for target, facts in grouped.items():
+        target_type, target_id = target
+        applied: list[str] = []
+        low_confidence: list[str] = []
+        ignored: list[str] = []
+        if target_type != "event" or target_id not in events_by_id:
+            ignored.extend(fact.source_message_id for fact in facts)
+            _last_fact_merge_audit[target] = FactMergeAudit(
+                target_type, target_id, tuple(applied), tuple(low_confidence), tuple(ignored),
+                "request or missing-event facts retained for downstream request handling; no event changed",
+            )
+            continue
+
+        event = events_by_id[target_id]
+        high_confidence = [fact for fact in facts if fact.confidence >= FACT_OVERRIDE_CONFIDENCE_THRESHOLD]
+        low_confidence = [fact.source_message_id for fact in facts if fact.confidence < FACT_OVERRIDE_CONFIDENCE_THRESHOLD]
+
+        cancellations = [fact for fact in high_confidence if fact.fact_type == "cancel"]
+        confirmations = [fact for fact in high_confidence if fact.fact_type == "confirm"]
+        amendments = [fact for fact in high_confidence if fact.fact_type == "amend"]
+        delays = [fact for fact in high_confidence if fact.fact_type == "delay"]
+        clarifications = [fact for fact in high_confidence if fact.fact_type == "clarify"]
+
+        # Explicit cancellation is the strongest supplied update. An already
+        # cancelled event remains unchanged, making repeated cancellation a no-op.
+        if cancellations:
+            if event.status != "cancelled":
+                event = event.model_copy(update={"status": "cancelled"})
+                applied.extend(fact.source_message_id for fact in cancellations)
+            else:
+                ignored.extend(fact.source_message_id for fact in cancellations)
+        elif confirmations:
+            # `scheduled` is the real dataset status that classify_event exposes as
+            # lifecycle_status="confirmed".
+            if event.status == "pending":
+                event = event.model_copy(update={"status": "scheduled"})
+                applied.extend(fact.source_message_id for fact in confirmations)
+            else:
+                ignored.extend(fact.source_message_id for fact in confirmations)
+        elif amendments:
+            amendment = amendments[-1]
+            updates: dict[str, object] = {}
+            if isinstance(amendment.value, (int, float)):
+                updates["amount"] = Decimal(str(amendment.value))
+            if amendment.new_date:
+                updates["settlement_date"] = amendment.new_date
+            if updates:
+                event = event.model_copy(update=updates)
+                applied.append(amendment.source_message_id)
+                ignored.extend(fact.source_message_id for fact in amendments[:-1])
+            else:
+                ignored.extend(fact.source_message_id for fact in amendments)
+        elif delays:
+            delay = delays[-1]
+            if delay.new_date:
+                event = event.model_copy(update={"settlement_date": delay.new_date})
+                applied.append(delay.source_message_id)
+                ignored.extend(fact.source_message_id for fact in delays[:-1])
+            else:
+                ignored.extend(fact.source_message_id for fact in delays)
+        ignored.extend(fact.source_message_id for fact in clarifications)
+        events_by_id[target_id] = event
+        _last_fact_merge_audit[target] = FactMergeAudit(
+            target_type, target_id, tuple(applied), tuple(low_confidence), tuple(ignored),
+            "explicit high-confidence cancellation/confirmation/amendment/delay considered before retained settled-or-estimate state; "
+            "same-source recency is unavailable in ExtractedFact",
+        )
+
+    return [events_by_id[event.event_id] for event in effective_events]
