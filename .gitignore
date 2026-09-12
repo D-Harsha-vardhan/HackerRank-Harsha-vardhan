@@ -1,0 +1,5 @@
+.env
+log.txt
+.test_deps/
+__pycache__/
+.pytest_cache/

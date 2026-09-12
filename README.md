@@ -191,3 +191,8 @@ Before submitting, confirm:
 - Every `amount_safe_to_pay` satisfies `0 <= amount_safe_to_pay <= requested_amount`.
 - Every installment plan matches a supplied payment option, and every spending change targets a flexible recurring expense.
 - Your runnable code, setup instructions, and `evaluation/` folder are included in `code.zip`.
+## Buy or Wait? (implementation scaffold)
+
+Install dependencies with `python -m pip install -r requirements.txt`, then run `python -m pytest`.
+
+The runnable entry point is `python code/main.py`. The current scaffold validates every supplied CSV schema via `src/models.py` and `src/data_loader.py`; it has no decision logic yet. The future pipeline must write its final submission to repository-root `output.csv`, not `dataset/output.csv`. Forecasting, extraction, planning, output writing, and output validation modules are intentionally placeholders until their implementation begins.
