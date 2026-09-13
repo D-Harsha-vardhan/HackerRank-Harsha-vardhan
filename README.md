@@ -195,4 +195,4 @@ Before submitting, confirm:
 
 Install dependencies with `python -m pip install -r requirements.txt`, then run `python -m pytest`.
 
-The runnable entry point is `python code/main.py`. The current scaffold validates every supplied CSV schema via `src/models.py` and `src/data_loader.py`; it has no decision logic yet. The future pipeline must write its final submission to repository-root `output.csv`, not `dataset/output.csv`. Forecasting, extraction, planning, output writing, and output validation modules are intentionally placeholders until their implementation begins.
+The runnable entry point is `python code/main.py`. The current scaffold validates every supplied CSV schema via `src/models.py` and `src/data_loader.py`; it has no decision logic yet. The future pipeline must write its final submission to repository-root `output.csv`, not `dataset/output.csv`. Forecasting, extraction, planning, output writing, and output validation modules are intentionally placeholders until their implementation begins
