@@ -18,6 +18,8 @@ Read [`problem_statement.md`](./problem_statement.md) for the full task spec, in
 
 ---
 
+
+> **A spending decision, not just a balance check:** The agent weighs upcoming commitments, essential costs, income, and payment options before recommending whether to buy, wait, or decline.
 ## Quick Start
 
 Clone the repository and move into the project directory:
